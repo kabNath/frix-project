@@ -1,0 +1,17 @@
+[project]
+name = "frix"
+version = "0.1.0"
+description = "Friction-realistic intraday execution benchmark on crypto LOB (backtest + live, one interface)"
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["frix", "frix.rl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

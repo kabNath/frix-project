@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# virtual env
+.venv/
+
+# secrets — never commit API keys
+.env
+*.key
+
+# large / regenerable data (re-download via download*.py)
+data/
+data_eth/
+*.csv.gz
+
+# trained RL models are large & regenerable; keep ONLY the LLM cache
+models_btc/
+models_eth/
+frix/models/*.zip
+!frix/models/llm_cache.json
+
+# logs & scratch
+*.log
+retrain_*.py
+tmp_*.py
+_chk*.py
+
+# OS / editor
+.DS_Store
+.vscode/

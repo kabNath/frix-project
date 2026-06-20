@@ -1,0 +1,10 @@
+numpy
+gymnasium
+stable-baselines3
+torch
+anthropic        # frix/llm_strategy.py: LLM-augmented execution strategy (needs ANTHROPIC_API_KEY)
+
+# Optional — install only when you need them:
+# tardis-dev      # Phase 0: download real crypto LOB data (free 1st-of-month, no API key)
+# ccxt            # frix/live.py: paper / testnet / live trading
+# scikit-learn    # extras/ : the earlier ML pipeline scripts

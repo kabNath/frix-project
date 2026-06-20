@@ -1,0 +1,16 @@
+asset,method,family,IS_bps,IS_std,fees_bps,fill_pct,maker_pct,dIS_vs_best_bps,ci_low,ci_high,p_value,significant
+BTC,TWAP,classical,5.13,,5.00,100.0,0.0,,,,,
+BTC,VWAP,classical,5.13,,5.00,100.0,0.0,,,,,
+BTC,POV,classical,5.34,,5.00,100.0,0.0,,,,,
+BTC,Almgren-Chriss,classical,5.05,,5.00,100.0,0.0,0.00,,,,best-baseline
+BTC,Submit-and-leave,classical,5.10,,5.01,83.7,1.1,,,,,
+BTC,LLM,llm,5.22,,5.04,97.9,5.1,0.17,-0.93,1.41,0.80,no
+BTC,PPO,drl,5.67,0.36,4.15,93.7,82.1,0.61,-0.29,1.79,0.22,no
+BTC,SAC,drl,5.56,0.12,3.40,97.7,90.2,0.51,-0.33,1.56,0.30,no
+ETH,Submit-and-leave,classical,4.80,,5.00,99.9,1.1,0.00,,,,best-baseline
+ETH,TWAP,classical,4.90,,5.00,100.0,0.0,,,,,
+ETH,VWAP,classical,4.90,,5.00,100.0,0.0,,,,,
+ETH,POV,classical,4.99,,5.00,100.0,0.0,,,,,
+ETH,Almgren-Chriss,classical,5.09,,5.00,100.0,0.0,,,,,
+ETH,PPO,drl,5.87,1.15,4.65,100.0,52.9,1.07,0.07,2.24,0.035,yes
+ETH,SAC,drl,5.95,0.74,3.74,100.0,88.6,1.15,-0.67,3.18,0.228,no
