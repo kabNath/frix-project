@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRIX — execution cost, decomposed</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --ink: #e6edf3;
+    --dim: #8b949e; --accent: #58a6ff; --good: #3fb950; --bad: #f85149; --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 25px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 30px 0 10px; }
+  .sub { color: var(--dim); margin: 0 0 22px; }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 18px; margin: 14px 0; }
+  #status { font-size: 14px; padding: 11px 14px; border-radius: 8px;
+            background: #1b2430; border: 1px solid var(--line); margin-bottom: 18px; }
+  #status.ok { border-color: var(--good); }
+  #status.err { border-color: var(--bad); color: #ffb4ae; white-space: pre-wrap; }
+  label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 5px; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+  input[type=range] { width: 100%; }
+  select, button { background: #1b2430; color: var(--ink); border: 1px solid var(--line);
+                   border-radius: 7px; padding: 8px 12px; font-size: 14px; width: 100%; }
+  button { cursor: pointer; font-weight: 600; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .val { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px;
+          font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--dim); font-weight: 600; font-size: 12px;
+       text-transform: uppercase; letter-spacing: 0.04em; }
+  tr.best td { color: var(--good); }
+  .stack { display: flex; height: 26px; border-radius: 5px; overflow: hidden;
+           border: 1px solid var(--line); background: #0b0e13; }
+  .stack > span { display: block; height: 100%; }
+  .seg-price { background: #1f6feb; } .seg-fees { background: #d29922; }
+  .seg-adv { background: #a371f7; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--dim); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .note { font-size: 13px; color: var(--dim); }
+  code { background: #0b0e13; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .check { font-size: 13.5px; padding: 9px 12px; border-radius: 7px;
+           background: #0b0e13; border: 1px solid var(--line); margin-top: 8px; }
+  .check.pass { border-color: var(--good); } .check.fail { border-color: var(--bad); }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line);
+           font-size: 13px; color: var(--dim); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>FRIX — execution cost, decomposed</h1>
+<p class="sub">Four execution strategies run in your browser against a fixed limit-order book.
+Implementation shortfall is split into the price paid, the exchange fees, and the
+adverse selection a passive order collects.</p>
+
+<div id="status">starting…</div>
+
+<div class="panel">
+  <div class="controls">
+    <div>
+      <label>Parent order <span class="val" id="qty-v">300</span> units</label>
+      <input type="range" id="qty" min="50" max="1200" step="50" value="300">
+    </div>
+    <div>
+      <label>Taker fee <span class="val" id="taker-v">5.0</span> bps</label>
+      <input type="range" id="taker" min="0" max="15" step="0.5" value="5">
+    </div>
+    <div>
+      <label>Maker fee <span class="val" id="maker-v">1.0</span> bps</label>
+      <input type="range" id="maker" min="-2" max="5" step="0.5" value="1">
+    </div>
+    <div>
+      <label>Latency <span class="val" id="lat-v">2</span> steps</label>
+      <input type="range" id="lat" min="0" max="10" step="1" value="2">
+    </div>
+    <div>
+      <label>Adverse horizon <span class="val" id="adv-v">10</span> steps</label>
+      <input type="range" id="adv" min="1" max="40" step="1" value="10">
+    </div>
+    <div>
+      <label>Side</label>
+      <select id="side"><option value="buy">buy</option><option value="sell">sell</option></select>
+    </div>
+  </div>
+  <div style="margin-top:14px; display:flex; gap:12px;">
+    <button id="run">Run the four strategies</button>
+    <button id="reset">Reset to the reference settings</button>
+  </div>
+</div>
+
+<h2>Cost by strategy</h2>
+<div class="panel">
+  <table id="results">
+    <thead><tr>
+      <th>Strategy</th><th>IS (bps)</th><th>Price</th><th>Fees</th><th>Adverse</th>
+      <th>Maker</th><th>Filled</th><th>Fills</th>
+    </tr></thead>
+    <tbody><tr><td colspan="8" class="note">not run yet</td></tr></tbody>
+  </table>
+  <p class="note" style="margin-top:12px">Positive is a cost. The cheapest total is
+  highlighted; it is not the cheapest on every component, which is the point of the split.</p>
+</div>
+
+<h2>Where the cost comes from</h2>
+<div class="panel" id="stacks">
+  <p class="note">Run the strategies to see the decomposition.</p>
+  <div class="legend">
+    <span><i class="seg-price"></i>price vs arrival mid</span>
+    <span><i class="seg-fees"></i>exchange fees</span>
+    <span><i class="seg-adv"></i>adverse selection</span>
+  </div>
+</div>
+
+<h2>Checks</h2>
+<div class="panel">
+  <div id="identity" class="check">The cost identity has not been checked yet.</div>
+  <div id="pyref" class="check">The comparison against the Python engine has not been run yet.</div>
+  <p class="note" style="margin-top:12px">
+    The identity check is the one that matters for the reported columns. An earlier version of
+    the Python engine folded the adverse-selection cost into each fill's fee: the shortfall was
+    right, because it summed both, but the published <code>fees</code> column was wrong for any
+    maker-heavy strategy. Here the two are separate on every fill, and
+    <code>price + fees + adverse</code> must reconstitute <code>IS</code>.
+  </p>
+</div>
+
+<footer>
+  <strong>FRIX</strong> ·
+  <a href="https://github.com/kabNath/frix-project">GitHub</a> ·
+  <a href="https://pypi.org/project/frix/">PyPI</a> ·
+  <code>pip install frix</code><br>
+  The book is a fixed 400-step synthetic replay shipped with this page, so the numbers are
+  reproducible and the JavaScript engine can be held to the Python one. It is not market data,
+  and nothing here is a backtest of a real venue.
+</footer>
+
+</div>
+
+<script src="frix-sim.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const statusEl = $('#status');
+let REF = null, STEPS = null;
+
+function setStatus(msg, cls) {
+  statusEl.textContent = msg;
+  statusEl.className = cls || '';
+}
+
+const SLIDERS = [['qty','qty-v',v=>v],['taker','taker-v',v=>(+v).toFixed(1)],
+                 ['maker','maker-v',v=>(+v).toFixed(1)],['lat','lat-v',v=>v],
+                 ['adv','adv-v',v=>v]];
+SLIDERS.forEach(([id, out, fmt]) => {
+  $('#'+id).addEventListener('input', e => { $('#'+out).textContent = fmt(e.target.value); });
+});
+
+function currentFriction() {
+  return {
+    taker_fee_bps: +$('#taker').value,
+    maker_fee_bps: +$('#maker').value,
+    latency_steps: +$('#lat').value,
+    perm_impact_coef: REF ? REF.friction.perm_impact_coef : 0.15,
+    adverse_selection_horizon_steps: +$('#adv').value,
+  };
+}
+
+function atReference() {
+  const f = currentFriction(), r = REF.friction;
+  return f.taker_fee_bps === r.taker_fee_bps && f.maker_fee_bps === r.maker_fee_bps &&
+         f.latency_steps === r.latency_steps &&
+         f.adverse_selection_horizon_steps === r.adverse_selection_horizon_steps &&
+         +$('#qty').value === REF.parent_qty && $('#side').value === REF.side;
+}
+
+function strategies() {
+  return [
+    ['TWAP', FRIX.Strategies.TWAP()],
+    ['POV', FRIX.Strategies.POV(0.10)],
+    ['SubmitAndLeave', FRIX.Strategies.SubmitAndLeave()],
+    ['AlmgrenChriss', FRIX.Strategies.AlmgrenChriss(2e-4, 0.1, 1e-6)],
+  ];
+}
+
+function run() {
+  const f = currentFriction();
+  const qty = +$('#qty').value, side = $('#side').value;
+  const out = {};
+  for (const [name, st] of strategies()) {
+    out[name] = FRIX.run(STEPS, f, st, side, qty, REF.horizon_steps);
+  }
+  render(out);
+}
+
+function render(out) {
+  const names = Object.keys(out);
+  const finite = names.filter(n => isFinite(out[n].is_bps));
+  const best = finite.length
+    ? finite.reduce((a, b) => out[a].is_bps <= out[b].is_bps ? a : b) : null;
+
+  const tb = $('#results tbody');
+  tb.innerHTML = '';
+  for (const n of names) {
+    const r = out[n];
+    const tr = document.createElement('tr');
+    if (n === best) tr.className = 'best';
+    const f = x => isFinite(x) ? x.toFixed(3) : '—';
+    tr.innerHTML = `<td>${n}</td><td><strong>${f(r.is_bps)}</strong></td>` +
+      `<td>${f(r.price_bps)}</td><td>${f(r.fees_bps)}</td><td>${f(r.adverse_bps)}</td>` +
+      `<td>${(100*r.maker_ratio).toFixed(0)}%</td>` +
+      `<td>${(100*r.completion).toFixed(1)}%</td><td>${r.n_fills || 0}</td>`;
+    tb.appendChild(tr);
+  }
+
+  // Stacked decomposition. Negative components (a price better than the arrival
+  // mid) are shown as a labelled credit rather than drawn, because a negative
+  // width is not a bar.
+  const host = $('#stacks');
+  host.innerHTML = '';
+  const maxAbs = Math.max(...names.map(n => {
+    const r = out[n];
+    return Math.abs(r.price_bps || 0) + Math.abs(r.fees_bps || 0) + Math.abs(r.adverse_bps || 0);
+  }), 1e-9);
+  for (const n of names) {
+    const r = out[n];
+    const parts = [['price', r.price_bps, 'seg-price'], ['fees', r.fees_bps, 'seg-fees'],
+                   ['adverse', r.adverse_bps, 'seg-adv']];
+    const row = document.createElement('div');
+    row.style.margin = '0 0 16px';
+    const credits = parts.filter(p => p[1] < -1e-9)
+      .map(p => `${p[0]} ${p[1].toFixed(2)}`).join(', ');
+    row.innerHTML =
+      `<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px">
+         <span>${n}</span>
+         <span class="mono val">IS ${isFinite(r.is_bps) ? r.is_bps.toFixed(3) : '—'} bps</span>
+       </div>
+       <div class="stack">` +
+      parts.filter(p => p[1] > 1e-9)
+           .map(p => `<span class="${p[2]}" style="width:${(100*p[1]/maxAbs).toFixed(2)}%" ` +
+                     `title="${p[0]} ${p[1].toFixed(3)} bps"></span>`).join('') +
+      `</div>` +
+      (credits ? `<div class="note" style="margin-top:4px">credit: ${credits} bps
+                   (better than the arrival mid)</div>` : '');
+    host.appendChild(row);
+  }
+  const lg = document.createElement('div');
+  lg.className = 'legend';
+  lg.innerHTML = `<span><i class="seg-price"></i>price vs arrival mid</span>
+                  <span><i class="seg-fees"></i>exchange fees</span>
+                  <span><i class="seg-adv"></i>adverse selection</span>`;
+  host.appendChild(lg);
+
+  // --- check 1: the cost identity, on every strategy ---
+  let worstId = 0, worstName = '';
+  for (const n of names) {
+    const r = out[n];
+    if (!isFinite(r.is_bps)) continue;
+    const d = Math.abs((r.price_bps + r.fees_bps + r.adverse_bps) - r.is_bps);
+    if (d > worstId) { worstId = d; worstName = n; }
+  }
+  const idEl = $('#identity');
+  const idOk = worstId < 1e-6;
+  idEl.className = 'check ' + (idOk ? 'pass' : 'fail');
+  idEl.textContent = idOk
+    ? `price + fees + adverse reconstitutes IS for all ${names.length} strategies. ` +
+      `Worst residual ${worstId.toExponential(2)} bps.`
+    : `IDENTITY BROKEN on ${worstName}: residual ${worstId.toExponential(2)} bps. ` +
+      `The reported components do not sum to the reported shortfall.`;
+
+  // --- check 2: agreement with the Python engine (reference settings only) ---
+  const refEl = $('#pyref');
+  if (!atReference()) {
+    refEl.className = 'check';
+    refEl.textContent = 'Settings differ from the reference run, so there is nothing to ' +
+      'compare against. Press "Reset to the reference settings" to check this engine ' +
+      'against the Python one.';
+    return;
+  }
+  const keys = ['is_bps','fees_bps','adverse_bps','price_bps','maker_ratio','completion'];
+  let worst = 0, where = '';
+  const lines = [];
+  for (const n of names) {
+    const ref = REF.results[n], got = out[n];
+    if (!ref) continue;
+    let w = 0, wk = '';
+    for (const k of keys) {
+      const d = Math.abs(ref[k] - got[k]);
+      if (d > w) { w = d; wk = k; }
+    }
+    lines.push(`${n}: ${w < 1e-9 ? 'match' : 'worst ' + wk + ' ' + w.toExponential(2)}`);
+    if (w > worst) { worst = w; where = `${n}.${wk}`; }
+  }
+  const ok = worst < 1e-9;
+  refEl.className = 'check ' + (ok ? 'pass' : 'fail');
+  refEl.textContent = ok
+    ? `This JavaScript engine reproduces the Python engine on all four strategies. ` +
+      `Worst disagreement ${worst.toExponential(2)} (${lines.length} strategies, ${keys.length} metrics each).`
+    : `DISAGREES with the Python engine: worst ${worst.toExponential(2)} at ${where}. ` +
+      lines.join(' · ');
+}
+
+function reset() {
+  $('#qty').value = REF.parent_qty;        $('#qty-v').textContent = REF.parent_qty;
+  $('#taker').value = REF.friction.taker_fee_bps;
+  $('#taker-v').textContent = REF.friction.taker_fee_bps.toFixed(1);
+  $('#maker').value = REF.friction.maker_fee_bps;
+  $('#maker-v').textContent = REF.friction.maker_fee_bps.toFixed(1);
+  $('#lat').value = REF.friction.latency_steps;
+  $('#lat-v').textContent = REF.friction.latency_steps;
+  $('#adv').value = REF.friction.adverse_selection_horizon_steps;
+  $('#adv-v').textContent = REF.friction.adverse_selection_horizon_steps;
+  $('#side').value = REF.side;
+  run();
+}
+
+async function boot() {
+  setStatus('loading the reference book…');
+  try {
+    const r = await fetch('frix_reference.json', {cache: 'no-store'});
+    if (!r.ok) {
+      throw new Error(`frix_reference.json is not on the server (HTTP ${r.status}). ` +
+        `The page is served but its data was never uploaded, so nothing can run. ` +
+        `Re-upload the payload including frix_reference.json.`);
+    }
+    REF = await r.json();
+  } catch (e) {
+    setStatus('could not start: ' + e.message, 'err');
+    $('#run').disabled = true; $('#reset').disabled = true;
+    return;
+  }
+  if (typeof FRIX === 'undefined') {
+    setStatus('could not start: frix-sim.js did not load. The page is served but its ' +
+              'simulator was never uploaded.', 'err');
+    $('#run').disabled = true; $('#reset').disabled = true;
+    return;
+  }
+  STEPS = FRIX.booksFromJson(REF.book);
+  setStatus(`ready — ${STEPS.length} book steps, ${Object.keys(REF.results).length} ` +
+            `strategies, simulated in this browser`, 'ok');
+  $('#run').addEventListener('click', run);
+  $('#reset').addEventListener('click', reset);
+  run();
+}
+boot();
+</script>
+</body>
+</html>
