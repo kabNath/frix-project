@@ -31,7 +31,22 @@ class ExecutionResult:
 
     @property
     def fees_paid(self):
+        """Exchange fees only. Adverse selection is reported by `adverse_paid`."""
         return sum(f.fee for f in self.fills)
+
+    @property
+    def adverse_paid(self):
+        """Adverse-selection cost on passive fills, in quote currency.
+
+        Separate from `fees_paid` since 2026-12-15. Before that the venue folded
+        it into each fill's fee, so a maker-heavy strategy's reported fee was
+        fee + adverse selection: with a 1 bps maker fee, a fully passive
+        strategy reported about 6 bps of "fees" on the synthetic book. Shortfall
+        is unchanged -- it always counted both, which is right -- but any table
+        that read the fee column for a maker-heavy strategy was reading a
+        conflated number.
+        """
+        return sum(getattr(f, "adverse_cost", 0.0) for f in self.fills)
 
     @property
     def completion(self):
@@ -47,13 +62,35 @@ class ExecutionResult:
             return float("nan")
         sign = 1.0 if self.side == "buy" else -1.0
         price_cost = sign * (self.avg_price - self.arrival_mid)
-        per_unit = price_cost + self.fees_paid / self.filled_qty
+        # Fees and adverse selection both belong here: both are costs the trader
+        # actually bears. Splitting them changed the reporting, not this total.
+        per_unit = price_cost + (self.fees_paid + self.adverse_paid) / self.filled_qty
         return per_unit / self.arrival_mid * 1e4
 
     @property
     def fees_bps(self):
+        """Exchange fees as bps of executed notional -- fees and nothing else."""
         notional = self.filled_qty * self.arrival_mid
         return self.fees_paid / notional * 1e4 if notional > 0 else 0.0
+
+    @property
+    def adverse_bps(self):
+        """Adverse-selection cost as bps of executed notional."""
+        notional = self.filled_qty * self.arrival_mid
+        return self.adverse_paid / notional * 1e4 if notional > 0 else 0.0
+
+    @property
+    def price_bps(self):
+        """Price paid against the arrival mid, fees and adverse selection aside.
+
+        `price_bps + fees_bps + adverse_bps` reconstructs `is_bps` up to the
+        difference between weighting by executed notional and by arrival
+        notional, which is nil when the order completes.
+        """
+        if self.filled_qty <= 0:
+            return float("nan")
+        sign = 1.0 if self.side == "buy" else -1.0
+        return sign * (self.avg_price - self.arrival_mid) / self.arrival_mid * 1e4
 
     @property
     def maker_ratio(self):
@@ -96,14 +133,19 @@ class ExecutionEngine:
                     if hasattr(self.venue, 'cancel_all'):
                         self.venue.cancel_all()
                     break
-                # scale fee proportionally if partial
-                fee_per_unit = f.fee / max(1e-9, f.qty)
-                fee = fee_per_unit * fqty
-                res.fills.append(Fill(f.side, fqty, f.price, fee, f.liquidity, f.ts))
+                # scale fee AND adverse-selection cost proportionally if partial;
+                # scaling only the fee would silently charge the full
+                # adverse-selection cost on a fraction of the quantity.
+                per_qty = max(1e-9, f.qty)
+                fee = f.fee / per_qty * fqty
+                adverse = getattr(f, "adverse_cost", 0.0) / per_qty * fqty
+                res.fills.append(Fill(f.side, fqty, f.price, fee, f.liquidity, f.ts,
+                                      adverse_cost=adverse))
                 remaining -= fqty
                 sign = 1.0 if f.side == "buy" else -1.0
                 unit_price_cost = sign * (f.price - arrival_mid)
-                cumulative_cost += (unit_price_cost + fee / max(1e-9, fqty)) * fqty
+                cumulative_cost += (unit_price_cost
+                                    + (fee + adverse) / max(1e-9, fqty)) * fqty
                 cumulative_filled += fqty
             if cumulative_filled > 0:
                 running_shortfall = cumulative_cost / (cumulative_filled * arrival_mid) * 1e4
@@ -132,7 +174,10 @@ class ExecutionEngine:
                     remaining -= f.qty
                     sign = 1.0 if f.side == "buy" else -1.0
                     unit_price_cost = sign * (f.price - arrival_mid)
-                    cumulative_cost += (unit_price_cost + f.fee / max(1e-9, f.qty)) * f.qty
+                    cumulative_cost += (
+                        unit_price_cost
+                        + (f.fee + getattr(f, "adverse_cost", 0.0)) / max(1e-9, f.qty)
+                    ) * f.qty
                     cumulative_filled += f.qty
             if cumulative_filled > 0:
                 running_shortfall = cumulative_cost / (cumulative_filled * arrival_mid) * 1e4

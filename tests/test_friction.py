@@ -2,6 +2,8 @@
 
 All use tiny synthetic books and drive SimulatedVenue directly. No network, no key.
 """
+import pytest
+
 from frix import SimulatedVenue, Order, FrictionModel
 
 
@@ -76,9 +78,23 @@ def test_passive_fill_before_adverse_mid_move_is_penalized(make_step):
     flat = fill_with_future(99.0, 101.0)     # future mid 100.0 > 99.0 -> no adverse cost
     adverse = fill_with_future(96.0, 97.0)   # future mid 96.5 < 99.0 -> bought high, mid fell
 
-    assert adverse.fee > flat.fee
+    # The penalty lands on `adverse_cost`, not on `fee`. Until 2026-12-15 this
+    # test asserted `adverse.fee > flat.fee`, which passed only because the
+    # venue folded the adverse-selection cost into the fee -- so the test was
+    # pinning the conflation rather than the economics. The economics is the
+    # same and is still asserted here; only the field has changed.
+    assert adverse.total_cost > flat.total_cost
+    assert adverse.fee == pytest.approx(flat.fee), (
+        "the exchange fee does not depend on where the mid goes next"
+    )
 
-    flat_bps = flat.fee / (flat.qty * flat.price) * 1e4
-    adverse_bps = adverse.fee / (adverse.qty * adverse.price) * 1e4
+    flat_bps = flat.total_cost / (flat.qty * flat.price) * 1e4
+    adverse_bps = adverse.total_cost / (adverse.qty * adverse.price) * 1e4
     assert abs(flat_bps - 1.0) < 1e-6          # flat == pure maker fee
     assert adverse_bps > 50.0                  # ~ (99-96.5)/99*1e4 ≈ 250bps penalty on top
+
+    # And the fee column, read on its own, is now a fee in both cases.
+    for f in (flat, adverse):
+        assert f.fee / (f.qty * f.price) * 1e4 == pytest.approx(1.0, abs=1e-6)
+    assert flat.adverse_cost == 0.0
+    assert adverse.adverse_cost > 0.0
