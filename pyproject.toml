@@ -1,13 +1,63 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "frix"
 version = "0.1.0"
 description = "Friction-realistic intraday execution benchmark on crypto LOB (backtest + live, one interface)"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Wendenda Nathanaël Kaboré" }]
+keywords = [
+    "execution-benchmark",
+    "limit-order-book",
+    "market-microstructure",
+    "implementation-shortfall",
+    "reinforcement-learning",
+    "crypto",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+# Core stays deliberately thin: frix.core, frix.engine, frix.strategies and
+# frix.selection need numpy and nothing else, so the simulator installs without
+# pulling a deep-learning stack. Everything heavier is an extra, matched to the
+# module that actually imports it.
 dependencies = ["numpy"]
 
-[build-system]
-requires = ["setuptools>=61"]
-build-backend = "setuptools.build_meta"
+[project.optional-dependencies]
+# frix.rl.env imports gymnasium; frix.rl.strategy and frix.rl.train import
+# stable_baselines3, which brings torch.
+rl = ["gymnasium", "stable-baselines3", "torch"]
+# frix.llm_strategy imports anthropic and needs ANTHROPIC_API_KEY at run time.
+llm = ["anthropic"]
+# frix.live imports ccxt for paper, testnet and live trading.
+live = ["ccxt"]
+# app.py (Gradio interface) and plots.py.
+app = ["gradio>=6.0", "matplotlib"]
+# Phase 0 real-data download: free first-of-month tier, no API key.
+data = ["tardis-dev"]
+dev = ["pytest>=7.4", "build>=1.0"]
+all = [
+    "gymnasium", "stable-baselines3", "torch",
+    "anthropic", "ccxt", "gradio>=6.0", "matplotlib",
+]
+
+[project.urls]
+Homepage = "https://github.com/kabNath/frix-project"
+Repository = "https://github.com/kabNath/frix-project"
+Issues = "https://github.com/kabNath/frix-project/issues"
 
 [tool.setuptools]
 packages = ["frix", "frix.rl"]

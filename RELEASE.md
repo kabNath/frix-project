@@ -1,11 +1,11 @@
-    # Release dossier — FRIX v0.2.0
+    # Release dossier — FRIX v0.1.0
 
     **Status: code and protocol ready; the published result tables are marked provisional.**
 
     | | |
     |---|---|
-    | Version | v0.2.0 |
-    | Branch | `fix/ci-badge-and-metadata` |
+    | Version | v0.1.0 |
+    | Branch | `main` |
     | Commit | `24d9b5e` |
     | License | MIT (`LICENSE`) |
     | Tests | **41 passed** |
@@ -64,10 +64,10 @@ python plots.py
     ## 9. Publication procedure
 
     ```bash
-    git checkout fix/ci-badge-and-metadata && pytest -q
-    git tag -a v0.2.0 -m "FRIX v0.2.0"
-    git push origin fix/ci-badge-and-metadata --tags
-    gh release create v0.2.0 --title "FRIX v0.2.0" --notes-file RELEASE.md
+    git checkout main && pytest -q
+    git tag -a v0.1.0 -m "FRIX v0.1.0"
+    git push origin main --tags
+    gh release create v0.1.0 --title "FRIX v0.1.0" --notes-file RELEASE.md
     ```
 
     **Requires explicit authorisation:** PyPI, public Hugging Face assets,
