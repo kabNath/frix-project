@@ -26,6 +26,12 @@
               overflow:hidden; margin:10px 0 4px; }
   #progress-fill { height:100%; width:0; background:var(--accent); transition:width .12s; }
   #progress-text { font-size:12px; color:var(--dim); min-height:17px; }
+  .toast { position:fixed; right:18px; bottom:18px; max-width:380px; padding:12px 16px;
+           border-radius:9px; background:#1b2430; border:1px solid var(--line);
+           font-size:14px; opacity:0; transform:translateY(10px); pointer-events:none;
+           transition:opacity .2s, transform .2s; z-index:50; }
+  .toast.show { opacity:1; transform:translateY(0); }
+  .toast.ok { border-color:var(--good); } .toast.bad { border-color:var(--bad); }
   .charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:18px; }
   canvas.chart { width:100%; aspect-ratio:1.55; background:#0b0e13;
                  border:1px solid var(--line); border-radius:7px; display:block; }
@@ -60,6 +66,11 @@
            background: #0b0e13; border: 1px solid var(--line); margin-top: 8px; }
   .check.pass { border-color: var(--good); } .check.fail { border-color: var(--bad); }
   .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  /* A wide table scrolls inside its own box; before this it pushed the whole
+     page sideways at 390px (results +243, verify +181). */
+  table { display:block; overflow-x:auto; white-space:nowrap; }
+  @media (min-width: 560px) { table { display:table; white-space:normal; } }
   footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line);
            font-size: 13px; color: var(--dim); }
   a { color: var(--accent); }
@@ -73,6 +84,7 @@
 Implementation shortfall is split into the price paid, the exchange fees, and the
 adverse selection a passive order collects.</p>
 
+<div id="toast" class="toast"></div>
 <div id="status">starting…</div>
 <div id="progress"><div id="progress-fill"></div></div>
 <div id="progress-text"></div>
@@ -129,6 +141,11 @@ adverse selection a passive order collects.</p>
   </table>
   <p class="note" style="margin-top:12px">Positive is a cost. The cheapest total is
   highlighted; it is not the cheapest on every component, which is the point of the split.</p>
+</div>
+
+<h2>What this run shows</h2>
+<div class="panel">
+  <p class="note" id="interp" style="margin:0"></p>
 </div>
 
 <h2>Where the cost comes from</h2>
@@ -293,6 +310,49 @@ function atReferenceParams() {
 const COLOURS = {TWAP:'#58a6ff', POV:'#3fb950', SubmitAndLeave:'#a371f7',
                 AlmgrenChriss:'#f0883e'};
 
+function toast(m, k) {
+  const e = $('#toast'); e.textContent = m; e.className = 'toast show ' + (k || '');
+  clearTimeout(e._t); e._t = setTimeout(() => { e.className = 'toast'; }, 4200);
+}
+
+/** State what the current numbers mean rather than leaving the reader to infer it. */
+function interpret(out) {
+  const names = Object.keys(out);
+  const fin = names.filter(n => isFinite(out[n].is_bps));
+  if (!fin.length) { $('#interp').textContent = 'Nothing filled at this setting.'; return; }
+  const best = fin.reduce((a, b) => out[a].is_bps <= out[b].is_bps ? a : b);
+  const worst = fin.reduce((a, b) => out[a].is_bps >= out[b].is_bps ? a : b);
+  const cheapestFee = fin.reduce((a, b) => out[a].fees_bps <= out[b].fees_bps ? a : b);
+  const bits = [];
+  bits.push(`<b>${best}</b> is cheapest overall at ${out[best].is_bps.toFixed(3)} bps; ` +
+            `<b>${worst}</b> is dearest at ${out[worst].is_bps.toFixed(3)} bps.`);
+  if (cheapestFee !== best) {
+    bits.push(`The lowest fee belongs to <b>${cheapestFee}</b> ` +
+              `(${out[cheapestFee].fees_bps.toFixed(3)} bps) and it is not the cheapest ` +
+              `overall — reading the fee column alone would invert the ranking, which is the ` +
+              `argument for the decomposition.`);
+  }
+  const adv = fin.filter(n => out[n].adverse_bps > 0.5);
+  if (adv.length) {
+    bits.push(`Adverse selection dominates ${adv.map(n => '<b>' + n + '</b>').join(' and ')}: ` +
+              `a resting order fills precisely when the price is about to move against it, ` +
+              `and that cost is invisible in the fee and the spread.`);
+  }
+  const incomplete = fin.filter(n => out[n].completion < 0.999);
+  if (incomplete.length) {
+    bits.push(`${incomplete.map(n => '<b>' + n + '</b>').join(', ')} did not finish ` +
+              `(${incomplete.map(n => (100 * out[n].completion).toFixed(1) + '%').join(', ')}), ` +
+              `so its shortfall is computed on what it did execute and is not comparable ` +
+              `to a completed one.`);
+  }
+  const twap = out['TWAP'], ac = out['AlmgrenChriss'];
+  if (twap && ac && Math.abs(twap.is_bps - ac.is_bps) < 1e-9) {
+    bits.push(`Almgren-Chriss and TWAP agree exactly: at this risk aversion the sinh ` +
+              `trajectory is still linear, which is the TWAP limit.`);
+  }
+  $('#interp').innerHTML = bits.join(' ');
+}
+
 function setProg(f, m) {
   const b = $('#progress');
   if (f === null) { b.style.display = 'none'; $('#progress-text').textContent = ''; return; }
@@ -410,6 +470,10 @@ function run() {
   setProg(null);
   render(out);
   renderExecution(out);
+  interpret(out);
+  const fin = Object.keys(out).filter(n => isFinite(out[n].is_bps));
+  const best = fin.length ? fin.reduce((a, b) => out[a].is_bps <= out[b].is_bps ? a : b) : null;
+  if (best) toast(`Ran four strategies — cheapest ${best} at ${out[best].is_bps.toFixed(3)} bps`, 'ok');
 }
 
 function render(out) {
