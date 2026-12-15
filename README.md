@@ -97,6 +97,35 @@ second asset — DRL's **fragility** becomes visible: the simple classical sched
 classical baseline per asset (Almgren–Chriss on BTC, Submit-and-leave on ETH), selected
 data-driven by lowest mean IS.*
 
+> ### ⚠️ Known methodological defect: the reference is selected on the test set
+>
+> That note describes a real bias, recorded here on 2026-12-15 rather than left
+> implicit. Picking "the classical baseline with the lowest mean IS on this
+> dataset" and then running the paired bootstrap against it on the **same**
+> dataset is selection on the test set. The minimum of several noisy estimates
+> is biased downward by its own sampling noise — the winner's curse — so the
+> reference looks better than it is and every "smart" method looks worse. For a
+> benchmark whose contribution is a *null* result, the bias runs in the
+> direction that flatters the conclusion.
+>
+> `frix/selection.py` implements the fix: three protocols, `fixed` (name the
+> reference a priori — Almgren–Chriss is the literature standard, zero bias),
+> `split` (choose on a deterministic interleaved half, test on the untouched
+> half), and `peek` (today's behaviour, kept only so the bias can be measured).
+> `selection_bias_report()` quantifies it on any dataset.
+>
+> `tests/test_selection.py` demonstrates the curse rather than asserting it:
+> over 300 replications in which every baseline has the *same* true mean, the
+> baseline chosen on one half is reliably worse on the untouched half than it
+> looked on the half that chose it. On one draw it may not be — which is why
+> one dataset cannot settle this.
+>
+> **The tables above have not been recomputed under the corrected protocol.**
+> That needs the LOB data re-downloaded and the evaluator re-run; it is the
+> first FRIX item in the handoff. The null result is unlikely to reverse — the
+> bias direction favours the null — but the ΔIS point estimates and p-values
+> above should be read as provisional until it is done.
+
 ---
 
 ## Why this exists
