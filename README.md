@@ -3,6 +3,8 @@
 ![CI](https://github.com/kabNath/frix-project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![PyPI](https://img.shields.io/pypi/v/frix.svg)](https://pypi.org/project/frix/)
+[![Release](https://img.shields.io/github/v/release/kabNath/frix-project)](https://github.com/kabNath/frix-project/releases/latest)
 
 **One honest question:** once you model execution friction the way it *actually* behaves
 — maker/taker fees, queue position, partial fills, slippage, **adverse selection** — does
@@ -140,6 +142,38 @@ data-driven by lowest mean IS.*
 > above should be read as provisional until it is done.
 
 ---
+
+## Install
+
+```bash
+pip install frix                   # core simulator: numpy only
+pip install "frix[rl]"             # + gymnasium, stable-baselines3, torch
+pip install "frix[llm]"            # + anthropic
+pip install "frix[live]"           # + ccxt
+pip install "frix[app]"            # + gradio, matplotlib
+```
+
+Published on PyPI as [`frix`](https://pypi.org/project/frix/); distributions
+are also attached to the
+[v0.1.0 release](https://github.com/kabNath/frix-project/releases/tag/v0.1.0).
+The core deliberately installs with **numpy as its only dependency**, so the
+execution simulator does not drag in a deep-learning stack.
+
+Verified from the published wheel, 400 synthetic book steps, taker 5.0 bps /
+maker 1.0 bps, latency 2 steps, parent order buy 300 over a 200-step horizon:
+
+| strategy | IS bps | fees | adverse | price | maker % | fill % |
+|---|---:|---:|---:|---:|---:|---:|
+| TWAP | 1.464 | 4.998 | 0.000 | -3.535 | 0.0 | 100.0 |
+| POV(0.10) | 1.861 | 4.998 | 0.000 | -3.138 | 0.0 | 100.0 |
+| SubmitAndLeave | 9.373 | 1.000 | 9.373 | -1.000 | 100.0 | 100.0 |
+| AlmgrenChriss | 1.464 | 4.998 | 0.000 | -3.535 | 0.0 | 100.0 |
+
+`fees_bps + adverse_bps + price_bps` reconstitutes `is_bps` to 1e-9 for all
+four. That identity is the one the mis-attributed adverse-selection cost used
+to break, and the `fees` column now tracks the fee schedule: 4.998 bps for the
+taker strategies against a 5.0 bps taker fee, and exactly 1.000 for the pure
+maker. These are synthetic books, not the BTC/USDT result below.
 
 ## Why this exists
 
