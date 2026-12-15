@@ -226,7 +226,19 @@
       if (recent.length > 10) recent.shift();
     }
 
-    return result(fills, side, parentQty, arrivalMid);
+    const res = result(fills, side, parentQty, arrivalMid);
+    res.fills = fills;
+    res.nSteps = n;
+    // inventory remaining after each step, for the execution schedule
+    const inv = new Float64Array(n + 1);
+    inv[0] = parentQty;
+    let fi = 0, held = parentQty;
+    for (let i = 0; i < n; i++) {
+      while (fi < fills.length && fills[fi].ts <= used[i].book.ts) { held -= fills[fi].qty; fi++; }
+      inv[i + 1] = held;
+    }
+    res.inventory = inv;
+    return res;
   }
 
   /** The cost formulas, matching frix.engine.ExecutionResult exactly. */
