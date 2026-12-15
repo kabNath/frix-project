@@ -1,6 +1,6 @@
 # FRIX — Friction-Realistic Intraday eXecution benchmark
 
-![CI](https://github.com/kabNath/frix/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/kabNath/frix-project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
