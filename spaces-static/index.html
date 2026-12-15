@@ -22,6 +22,21 @@
             background: #1b2430; border: 1px solid var(--line); margin-bottom: 18px; }
   #status.ok { border-color: var(--good); }
   #status.err { border-color: var(--bad); color: #ffb4ae; white-space: pre-wrap; }
+  #progress { display:none; height:5px; background:#0b0e13; border-radius:3px;
+              overflow:hidden; margin:10px 0 4px; }
+  #progress-fill { height:100%; width:0; background:var(--accent); transition:width .12s; }
+  #progress-text { font-size:12px; color:var(--dim); min-height:17px; }
+  .toast { position:fixed; right:18px; bottom:18px; max-width:380px; padding:12px 16px;
+           border-radius:9px; background:#1b2430; border:1px solid var(--line);
+           font-size:14px; opacity:0; transform:translateY(10px); pointer-events:none;
+           transition:opacity .2s, transform .2s; z-index:50; }
+  .toast.show { opacity:1; transform:translateY(0); }
+  .toast.ok { border-color:var(--good); } .toast.bad { border-color:var(--bad); }
+  .charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:18px; }
+  canvas.chart { width:100%; aspect-ratio:1.55; background:#0b0e13;
+                 border:1px solid var(--line); border-radius:7px; display:block; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; }
+  h3 { font-size:15px; margin:22px 0 8px; }
   label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 5px; }
   .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
   input[type=range] { width: 100%; }
@@ -51,6 +66,11 @@
            background: #0b0e13; border: 1px solid var(--line); margin-top: 8px; }
   .check.pass { border-color: var(--good); } .check.fail { border-color: var(--bad); }
   .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  /* A wide table scrolls inside its own box; before this it pushed the whole
+     page sideways at 390px (results +243, verify +181). */
+  table { display:block; overflow-x:auto; white-space:nowrap; }
+  @media (min-width: 560px) { table { display:table; white-space:normal; } }
   footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line);
            font-size: 13px; color: var(--dim); }
   a { color: var(--accent); }
@@ -64,13 +84,16 @@
 Implementation shortfall is split into the price paid, the exchange fees, and the
 adverse selection a passive order collects.</p>
 
+<div id="toast" class="toast"></div>
 <div id="status">starting…</div>
+<div id="progress"><div id="progress-fill"></div></div>
+<div id="progress-text"></div>
 
 <div class="panel">
   <div class="controls">
     <div>
       <label>Parent order <span class="val" id="qty-v">300</span> units</label>
-      <input type="range" id="qty" min="50" max="1200" step="50" value="300">
+      <input type="range" id="qty" min="50" max="30000" step="50" value="300">
     </div>
     <div>
       <label>Taker fee <span class="val" id="taker-v">5.0</span> bps</label>
@@ -92,6 +115,14 @@ adverse selection a passive order collects.</p>
       <label>Side</label>
       <select id="side"><option value="buy">buy</option><option value="sell">sell</option></select>
     </div>
+    <div>
+      <label>POV participation <span class="val" id="rho-v">10</span>% of volume</label>
+      <input type="range" id="rho" min="1" max="50" step="1" value="10">
+    </div>
+    <div>
+      <label>Almgren-Chriss risk aversion λ <span class="val" id="lam-v">1e-6</span></label>
+      <input type="range" id="lam" min="-9" max="5" step="0.5" value="-6">
+    </div>
   </div>
   <div style="margin-top:14px; display:flex; gap:12px;">
     <button id="run">Run the four strategies</button>
@@ -112,6 +143,11 @@ adverse selection a passive order collects.</p>
   highlighted; it is not the cheapest on every component, which is the point of the split.</p>
 </div>
 
+<h2>What this run shows</h2>
+<div class="panel">
+  <p class="note" id="interp" style="margin:0"></p>
+</div>
+
 <h2>Where the cost comes from</h2>
 <div class="panel" id="stacks">
   <p class="note">Run the strategies to see the decomposition.</p>
@@ -120,6 +156,74 @@ adverse selection a passive order collects.</p>
     <span><i class="seg-fees"></i>exchange fees</span>
     <span><i class="seg-adv"></i>adverse selection</span>
   </div>
+</div>
+
+<h2>Execution schedule</h2>
+<div class="panel">
+  <div class="charts">
+    <canvas class="chart" id="chart-inv" width="620" height="400"></canvas>
+    <canvas class="chart" id="chart-fills" width="620" height="400"></canvas>
+  </div>
+  <div class="legend" id="exec-legend" style="margin-top:12px"></div>
+  <p class="note" id="exec-note" style="margin-top:10px"></p>
+</div>
+
+<h2>How to read this</h2>
+<div class="panel">
+  <h3 style="margin-top:0">The problem</h3>
+  <p>You have 300 units to buy and a few hundred market updates to do it in. Buying all at once
+  walks up the order book and pays for it; buying slowly leaves you exposed to the price moving
+  away. Every schedule in between trades one cost against the other, and the usual single number
+  — implementation shortfall against the arrival mid — hides which cost you actually paid.</p>
+
+  <h3>The four strategies</h3>
+  <table>
+    <tr><th>Strategy</th><th>What it does</th><th>How it pays</th></tr>
+    <tr><td>TWAP</td><td>Equal slices across the horizon, as market orders.</td>
+        <td>Crosses the spread every slice, so it pays the taker fee throughout.</td></tr>
+    <tr><td>POV</td><td>Trades a fixed share of recent volume, with a floor so it cannot fall
+        behind schedule.</td><td>Same taker fee, but its timing follows liquidity.</td></tr>
+    <tr><td>Submit-and-Leave</td><td>Rests one passive limit order at the touch and waits.</td>
+        <td>Earns the maker fee instead of paying the taker fee — and collects adverse
+        selection, because it fills exactly when the price is about to move against it.</td></tr>
+    <tr><td>Almgren-Chriss</td><td>The closed-form trajectory
+        <code>x_j = X·sinh(k(T−t_j))/sinh(kT)</code>, front-loaded by risk aversion λ.</td>
+        <td>Taker fees, front-loaded. As λ→0 it becomes TWAP exactly, which is why the two
+        agree at the default λ = 1e-6 — raise λ past about 100 to separate them.</td></tr>
+  </table>
+
+  <h3>What you can change</h3>
+  <table>
+    <tr><th>Control</th><th>Effect</th></tr>
+    <tr><td>Parent order</td><td>How much to execute. The top level of this book holds 50
+      units, so a scheduled strategy only starts walking deeper once its per-slice size passes
+      that: over 200 slices, a parent order below about 10 000 fills entirely at the touch and
+      the price paid does not move with size. Past that it does — at 30 000 the shortfall rises
+      from 1.46 to 2.40 bps. Submit-and-Leave responds sooner, because it rests one order rather
+      than slicing.</td></tr>
+    <tr><td>Taker / maker fee</td><td>The exchange's fee schedule. A negative maker fee is a
+      rebate, which is the regime Submit-and-Leave is built for.</td></tr>
+    <tr><td>Latency</td><td>How many steps pass before an order reaches the book. It delays
+      where orders execute, not what the strategy can see.</td></tr>
+    <tr><td>Adverse horizon</td><td>How far ahead the mid is sampled to charge adverse selection
+      on a passive fill. Longer horizons charge more.</td></tr>
+    <tr><td>POV participation</td><td>The share of recent volume POV targets.</td></tr>
+    <tr><td>Risk aversion λ</td><td>Almgren-Chriss only. λ enters through
+      <code>k = √(λσ²/η)</code> with σ and η fixed at 2e-4 and 0.1, so what matters is
+      <code>kT</code>. Below about λ = 1 that product is small, sinh is linear in its argument,
+      and the trajectory is indistinguishable from TWAP — the slider's whole lower half is the
+      TWAP limit. It starts to bite above λ ≈ 100: at λ = 1e3, 41.6 units remain at the halfway
+      step against TWAP's 153.0.</td></tr>
+  </table>
+
+  <h3>What is supported</h3>
+  <p>Supported: on this book, with these frictions, the cost decomposition is arithmetically
+  consistent and the JavaScript engine reproduces the Python one. The ranking of the four
+  strategies on <em>this</em> book is a fact about this book.</p>
+  <p>Not supported: anything about real venues. The book is a fixed synthetic replay, the
+  adverse-selection model is an assumption about future mids rather than a measurement, and
+  there is one book — no distribution over market conditions, so no claim about which strategy
+  is better in general.</p>
 </div>
 
 <h2>Checks</h2>
@@ -160,7 +264,8 @@ function setStatus(msg, cls) {
 
 const SLIDERS = [['qty','qty-v',v=>v],['taker','taker-v',v=>(+v).toFixed(1)],
                  ['maker','maker-v',v=>(+v).toFixed(1)],['lat','lat-v',v=>v],
-                 ['adv','adv-v',v=>v]];
+                 ['adv','adv-v',v=>v],['rho','rho-v',v=>v],
+                 ['lam','lam-v',v=>'1e'+(+v).toFixed(2).replace(/\.?0+$/,'')]];
 SLIDERS.forEach(([id, out, fmt]) => {
   $('#'+id).addEventListener('input', e => { $('#'+out).textContent = fmt(e.target.value); });
 });
@@ -180,26 +285,195 @@ function atReference() {
   return f.taker_fee_bps === r.taker_fee_bps && f.maker_fee_bps === r.maker_fee_bps &&
          f.latency_steps === r.latency_steps &&
          f.adverse_selection_horizon_steps === r.adverse_selection_horizon_steps &&
-         +$('#qty').value === REF.parent_qty && $('#side').value === REF.side;
+         +$('#qty').value === REF.parent_qty && $('#side').value === REF.side &&
+         atReferenceParams();
 }
 
+function strategyParams() {
+  return {rho: +$('#rho').value / 100, lam: Math.pow(10, +$('#lam').value)};
+}
 function strategies() {
+  const p = strategyParams();
   return [
     ['TWAP', FRIX.Strategies.TWAP()],
-    ['POV', FRIX.Strategies.POV(0.10)],
+    ['POV', FRIX.Strategies.POV(p.rho)],
     ['SubmitAndLeave', FRIX.Strategies.SubmitAndLeave()],
-    ['AlmgrenChriss', FRIX.Strategies.AlmgrenChriss(2e-4, 0.1, 1e-6)],
+    ['AlmgrenChriss', FRIX.Strategies.AlmgrenChriss(2e-4, 0.1, p.lam)],
   ];
+}
+/** The reference comparison only holds at the reference strategy parameters. */
+function atReferenceParams() {
+  const p = strategyParams();
+  return Math.abs(p.rho - 0.10) < 1e-12 && Math.abs(p.lam - 1e-6) / 1e-6 < 1e-6;
+}
+
+const COLOURS = {TWAP:'#58a6ff', POV:'#3fb950', SubmitAndLeave:'#a371f7',
+                AlmgrenChriss:'#f0883e'};
+
+function toast(m, k) {
+  const e = $('#toast'); e.textContent = m; e.className = 'toast show ' + (k || '');
+  clearTimeout(e._t); e._t = setTimeout(() => { e.className = 'toast'; }, 4200);
+}
+
+/** State what the current numbers mean rather than leaving the reader to infer it. */
+function interpret(out) {
+  const names = Object.keys(out);
+  const fin = names.filter(n => isFinite(out[n].is_bps));
+  if (!fin.length) { $('#interp').textContent = 'Nothing filled at this setting.'; return; }
+  const best = fin.reduce((a, b) => out[a].is_bps <= out[b].is_bps ? a : b);
+  const worst = fin.reduce((a, b) => out[a].is_bps >= out[b].is_bps ? a : b);
+  const cheapestFee = fin.reduce((a, b) => out[a].fees_bps <= out[b].fees_bps ? a : b);
+  const bits = [];
+  bits.push(`<b>${best}</b> is cheapest overall at ${out[best].is_bps.toFixed(3)} bps; ` +
+            `<b>${worst}</b> is dearest at ${out[worst].is_bps.toFixed(3)} bps.`);
+  if (cheapestFee !== best) {
+    bits.push(`The lowest fee belongs to <b>${cheapestFee}</b> ` +
+              `(${out[cheapestFee].fees_bps.toFixed(3)} bps) and it is not the cheapest ` +
+              `overall — reading the fee column alone would invert the ranking, which is the ` +
+              `argument for the decomposition.`);
+  }
+  const adv = fin.filter(n => out[n].adverse_bps > 0.5);
+  if (adv.length) {
+    bits.push(`Adverse selection dominates ${adv.map(n => '<b>' + n + '</b>').join(' and ')}: ` +
+              `a resting order fills precisely when the price is about to move against it, ` +
+              `and that cost is invisible in the fee and the spread.`);
+  }
+  const incomplete = fin.filter(n => out[n].completion < 0.999);
+  if (incomplete.length) {
+    bits.push(`${incomplete.map(n => '<b>' + n + '</b>').join(', ')} did not finish ` +
+              `(${incomplete.map(n => (100 * out[n].completion).toFixed(1) + '%').join(', ')}), ` +
+              `so its shortfall is computed on what it did execute and is not comparable ` +
+              `to a completed one.`);
+  }
+  const twap = out['TWAP'], ac = out['AlmgrenChriss'];
+  if (twap && ac && Math.abs(twap.is_bps - ac.is_bps) < 1e-9) {
+    bits.push(`Almgren-Chriss and TWAP agree exactly: at this risk aversion the sinh ` +
+              `trajectory is still linear, which is the TWAP limit.`);
+  }
+  $('#interp').innerHTML = bits.join(' ');
+}
+
+function setProg(f, m) {
+  const b = $('#progress');
+  if (f === null) { b.style.display = 'none'; $('#progress-text').textContent = ''; return; }
+  b.style.display = 'block';
+  $('#progress-fill').style.width = Math.round(100 * f) + '%';
+  $('#progress-text').textContent = m || '';
+}
+
+function axes(ctx, W, H, pad, xTicks, yTicks, xLabel, yLabel) {
+  ctx.strokeStyle = 'rgba(230,237,243,.14)'; ctx.lineWidth = 1;
+  ctx.fillStyle = '#8b949e'; ctx.font = '11px ui-sans-serif, system-ui';
+  ctx.textAlign = 'right';
+  yTicks.forEach(([v, y]) => {
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillText(v, pad.l - 7, y + 4);
+  });
+  ctx.textAlign = 'center';
+  xTicks.forEach(([v, x]) => ctx.fillText(v, x, H - pad.b + 16));
+  ctx.fillText(xLabel, (pad.l + W - pad.r) / 2, H - 6);
+  ctx.save(); ctx.translate(13, (pad.t + H - pad.b) / 2); ctx.rotate(-Math.PI / 2);
+  ctx.fillText(yLabel, 0, 0); ctx.restore();
+}
+
+/** Inventory still to execute, step by step, one line per strategy. */
+function drawInventory(out) {
+  const cv = $('#chart-inv'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = {l: 58, r: 14, t: 14, b: 38};
+  ctx.clearRect(0, 0, W, H);
+  const names = Object.keys(out);
+  const nSteps = out[names[0]].nSteps;
+  const qty = Math.max(...names.map(n => out[n].inventory[0]));
+  const px = i => pad.l + (i / nSteps) * (W - pad.l - pad.r);
+  const py = v => pad.t + (1 - v / (qty || 1)) * (H - pad.t - pad.b);
+  axes(ctx, W, H, pad,
+       [0, 0.25, 0.5, 0.75, 1].map(f => [Math.round(f * nSteps), px(f * nSteps)]),
+       [0, 0.25, 0.5, 0.75, 1].map(f => [Math.round(f * qty), py(f * qty)]),
+       'market step', 'units still to execute');
+  names.forEach(n => {
+    const inv = out[n].inventory;
+    ctx.strokeStyle = COLOURS[n]; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < inv.length; i++) {
+      const x = px(i), y = py(inv[i]);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  });
+}
+
+/** Where each fill happened, in time and in price against the arrival mid. */
+function drawFills(out) {
+  const cv = $('#chart-fills'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = {l: 58, r: 14, t: 14, b: 38};
+  ctx.clearRect(0, 0, W, H);
+  const names = Object.keys(out);
+  const nSteps = out[names[0]].nSteps;
+  const mid = out[names[0]].arrival_mid;
+  let lo = Infinity, hi = -Infinity;
+  names.forEach(n => out[n].fills.forEach(f => {
+    const b = (f.price - mid) / mid * 1e4;
+    if (b < lo) lo = b; if (b > hi) hi = b;
+  }));
+  if (!(hi > lo)) { lo -= 1; hi += 1; }
+  const m = 0.12 * (hi - lo); lo -= m; hi += m;
+  const px = i => pad.l + (i / nSteps) * (W - pad.l - pad.r);
+  const py = v => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+  axes(ctx, W, H, pad,
+       [0, 0.25, 0.5, 0.75, 1].map(f => [Math.round(f * nSteps), px(f * nSteps)]),
+       [0, 0.25, 0.5, 0.75, 1].map(f => {
+         const v = lo + f * (hi - lo); return [v.toFixed(1), py(v)];
+       }),
+       'market step', 'fill price vs arrival mid (bps)');
+  // the arrival mid itself
+  ctx.strokeStyle = 'rgba(230,237,243,.35)'; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, py(0)); ctx.lineTo(W - pad.r, py(0)); ctx.stroke();
+  ctx.setLineDash([]);
+  names.forEach(n => {
+    ctx.fillStyle = COLOURS[n];
+    out[n].fills.forEach(f => {
+      const b = (f.price - mid) / mid * 1e4;
+      ctx.globalAlpha = f.liquidity === 'maker' ? 1 : 0.45;
+      ctx.beginPath();
+      ctx.arc(px(f.ts), py(b), f.liquidity === 'maker' ? 4 : 2.3, 0, 2 * Math.PI);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  });
+}
+
+function renderExecution(out) {
+  drawInventory(out); drawFills(out);
+  $('#exec-legend').innerHTML = Object.keys(out)
+    .map(n => `<span><i style="background:${COLOURS[n]}"></i>${n}</span>`).join('') +
+    '<span class="note">· large opaque dots are maker fills, small faded ones taker fills</span>';
+  const counts = Object.entries(out)
+    .map(([n, r]) => `${n} ${r.fills.length}`).join(' · ');
+  $('#exec-note').textContent =
+    `Fills per strategy: ${counts}. The left chart is how fast each strategy got out of its ` +
+    `position; a steeper line is a faster schedule. The right chart is where each fill ` +
+    `actually printed relative to the arrival mid — the dashed line. Submit-and-Leave shows ` +
+    `as a couple of large dots because one resting order filled in a couple of events, which ` +
+    `is also why its adverse-selection cost is concentrated rather than averaged away.`;
 }
 
 function run() {
   const f = currentFriction();
   const qty = +$('#qty').value, side = $('#side').value;
   const out = {};
-  for (const [name, st] of strategies()) {
+  const list = strategies();
+  for (let i = 0; i < list.length; i++) {
+    const [name, st] = list[i];
+    setProg(i / list.length, `running ${name}…`);
     out[name] = FRIX.run(STEPS, f, st, side, qty, REF.horizon_steps);
   }
+  setProg(null);
   render(out);
+  renderExecution(out);
+  interpret(out);
+  const fin = Object.keys(out).filter(n => isFinite(out[n].is_bps));
+  const best = fin.length ? fin.reduce((a, b) => out[a].is_bps <= out[b].is_bps ? a : b) : null;
+  if (best) toast(`Ran four strategies — cheapest ${best} at ${out[best].is_bps.toFixed(3)} bps`, 'ok');
 }
 
 function render(out) {
@@ -320,6 +594,8 @@ function reset() {
   $('#adv').value = REF.friction.adverse_selection_horizon_steps;
   $('#adv-v').textContent = REF.friction.adverse_selection_horizon_steps;
   $('#side').value = REF.side;
+  $('#rho').value = 10;  $('#rho-v').textContent = 10;
+  $('#lam').value = -6;  $('#lam-v').textContent = '1e-6';
   run();
 }
 
