@@ -1,0 +1,2 @@
+# The Space installs the published package plus the app extra.
+frix[app]==0.1.0
