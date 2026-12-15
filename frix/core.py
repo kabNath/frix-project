@@ -32,9 +32,22 @@ class Fill:
     side: str
     qty: float
     price: float
-    fee: float
+    fee: float                     # EXCHANGE FEE ONLY, in quote currency
     liquidity: str                 # 'taker' | 'maker'
     ts: int = 0
+    # Adverse-selection cost of this fill, in quote currency, kept SEPARATE from
+    # the fee. Until 2026-12-15 the simulated venue added it into `fee`, so the
+    # reported "fees" of any maker-heavy strategy was fee + adverse selection and
+    # could exceed the maker fee several times over -- a 1 bps maker fee was
+    # reported as 6 bps. Implementation shortfall was never affected: it counted
+    # the sum either way, which is correct, because adverse selection is a real
+    # cost. Only the DECOMPOSITION was wrong. See results/FEE_ADVERSE_SPLIT.md.
+    adverse_cost: float = 0.0
+
+    @property
+    def total_cost(self) -> float:
+        """What this fill cost beyond its price: fee plus adverse selection."""
+        return self.fee + self.adverse_cost
 
 
 # ----------------------------- order book ---------------------------------
@@ -270,11 +283,14 @@ class SimulatedVenue(ExecutionVenue):
                         if future_mid is None:
                             future_mid = self.book.mid() or o.price
                         if o.side == "buy":
-                            adverse_cost = max(0.0, o.price - future_mid)
+                            adverse_unit = max(0.0, o.price - future_mid)
                         else:
-                            adverse_cost = max(0.0, future_mid - o.price)
-                        fee += adverse_cost * fqty
-                        fills.append(Fill(o.side, fqty, o.price, fee, "maker", self.book.ts))
+                            adverse_unit = max(0.0, future_mid - o.price)
+                        # Reported separately from the fee. Both enter the
+                        # shortfall; only one of them is a fee.
+                        adverse = adverse_unit * fqty
+                        fills.append(Fill(o.side, fqty, o.price, fee, "maker",
+                                          self.book.ts, adverse_cost=adverse))
             if r["remaining"] > 1e-12:
                 still.append(r)
         self._resting = still

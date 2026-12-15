@@ -3,6 +3,8 @@ gymnasium
 stable-baselines3
 torch
 anthropic        # frix/llm_strategy.py: LLM-augmented execution strategy (needs ANTHROPIC_API_KEY)
+gradio>=6.0      # app.py: the interactive interface
+matplotlib       # app.py figures, plots.py
 
 # Optional — install only when you need them:
 # tardis-dev      # Phase 0: download real crypto LOB data (free 1st-of-month, no API key)

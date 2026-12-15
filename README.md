@@ -27,6 +27,19 @@ Task: buy **2.0 BTC** over a **5-minute** window (300 × 1 s steps), minimizing
 implementation shortfall (IS). Evaluated on **87 held-out test windows** of real
 BTC/USDT LOB data. Lower IS = better.
 
+> **The `fees` column in the two tables below is a conflated number for the
+> maker-heavy rows (PPO, SAC), and was corrected on 2026-12-15.** The simulated
+> venue added each passive fill's adverse-selection cost into that fill's fee
+> field, so `fees` reported fee + adverse selection wherever a strategy rested
+> passively. **The IS columns are unaffected** — implementation shortfall
+> counted both components all along, which is correct. Taker-only rows
+> (0.0 % maker) are unaffected too. `frix/core.py` now keeps the two apart and
+> `ExecutionResult` reports `fees_bps`, `adverse_bps` and `price_bps`
+> separately; re-deriving the split for the real-data rows below needs the data
+> download and has not been done, so the published figures are left as
+> measured rather than silently restated. See
+> [`results/FEE_ADVERSE_SPLIT.md`](results/FEE_ADVERSE_SPLIT.md).
+
 **Performance — all methods:**
 
 | Method | IS (bps) | fees | fill % | maker % |
@@ -243,6 +256,36 @@ To run a second asset without clobbering the first, use a per-asset model direct
 python -m frix.rl.train    --data-dir data_eth --model-dir models_eth --n-seeds 5
 python -m frix.rl.evaluate --data-dir data_eth --model-dir models_eth --n-seeds 5
 ```
+
+---
+
+## Interactive interface
+
+```bash
+pip install -r requirements.txt
+python app.py            # http://127.0.0.1:7860
+```
+
+The published answer invites a fair objection: *that depends on your friction
+assumptions*. It does. The interface is where that gets tested instead of
+argued.
+
+| Tab | What it does |
+|---|---|
+| **1. Execution lab** | Runs the classical strategies against a book and reports shortfall per window with a bootstrap interval, fees, fill % and maker %. |
+| **2. Cost anatomy** | Splits shortfall into exchange fees, adverse selection and price against the arrival mid. The three add to the total when the order completes. |
+| **3. Friction sweep** | Moves one assumption — taker fee, maker fee, latency, adverse-selection horizon — and reports whether the ranking survives it. A conclusion that flips inside a plausible fee range is a conclusion about the fee. |
+| **4. Selection protocol** | Chooses the reference strategy under `fixed`, `split` and `peek`, and measures the optimism each introduces, chronological against interleaved. |
+
+Two things the interface states rather than hides:
+
+- **It runs on the synthetic book** from `demo.py` unless a real capture is
+  present. Synthetic data shows the machinery works; it is not evidence about
+  markets, and the interface does not reproduce the published numbers.
+- **Passive strategies are flattered on synthetic data.** The synthetic mid is a
+  driftless random walk, so a resting order is filled by a move as likely to
+  help as to hurt and the adverse-selection term has nothing systematic to mark
+  it to. Tab 1 says so whenever a passive strategy shows an edge.
 
 ## Repository layout
 
